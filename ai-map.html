@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>AI 地图 - 一句人话搜索 Demo</title>
+  <style>
+    html, body { margin: 0; height: 100%; font-family: sans-serif; }
+    #map { width: 100%; height: 100%; }
+    #bar { position: absolute; top: 10px; left: 10px; z-index: 999; background: #fff; padding: 6px; border-radius: 4px; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+    #bar input { width: 260px; padding: 6px; }
+    #bar button { margin-left: 6px; padding: 6px 12px; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <input id="sentence" placeholder="说人话搜地图，例如：朝阳公园附近便宜的火锅店" />
+    <button onclick="aiSearch()">AI 搜</button>
+  </div>
+  <div id="map"></div>
+
+  <!-- 1. 腾讯地图 gljs -->
+  <script src="https://map.qq.com/api/gljs?v=1.exp&key=QQ_KEY"></script>
+
+  <!-- 2. 业务逻辑 -->
+  <script>
+    /* ============ 把两处 Key 填进去 ============ */
+    const MOON_KEY = 'sk-xxxxxxxxxxxxxxxxxxxxxxxxxxx';   // Moonshot
+    const QQ_KEY  = 'YOUR-QQ-KEY';                        // 腾讯地图
+
+    let map, markerLayer;
+    window.onload = () => {
+      map = new TMap.Map('map', { zoom: 12, center: new TMap.LatLng(39.908, 116.470) });
+      markerLayer = new TMap.MultiMarker({ map, geometries: [] });
+    };
+
+    /* 主函数：一句话 → 结构化 → 搜索 → 标点 */
+    async function aiSearch() {
+      const sentence = document.getElementById('sentence').value.trim();
+      if (!sentence) return;
+
+      /* 2.1 调大模型做语义解析 */
+      const prompt = `用户语句：“${sentence}”\n请返回严格 JSON：\n{"keyword":"搜索关键词","center":"中心地名","radius":2000}\n仅返回 JSON，不要多余文字。`;
+      const moonRes = await fetch('https://api.moonshot.cn/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${MOON_KEY}` },
+        body: JSON.stringify({
+          model: 'moonshot-v1-8k',
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0
+        })
+      }).then(r => r.json());
+      const { keyword, center, radius = 2000 } = JSON.parse(moonRes.choices[0].message.content);
+
+      /* 2.2 地理编码：中心点 → 坐标 */
+      const geo = await fetch(`https://apis.map.qq.com/ws/geocoder/v1/?address=${encodeURIComponent(center)}&key=${QQ_KEY}`).then(r => r.json());
+      const { lat, lng } = geo.result.location;
+
+      /* 2.3 关键词搜索 */
+      const search = await fetch(`https://apis.map.qq.com/ws/place/v1/search?keyword=${encodeURIComponent(keyword)}&boundary=nearby(${lat},${lng},${radius})&key=${QQ_KEY}`).then(r => r.json());
+      const pois = search.data;
+
+      /* 2.4 飞过去 + 标点 */
+      map.setCenter(new TMap.LatLng(lat, lng));
+      markerLayer.setGeometries(pois.map(p => ({
+        id: p.id,
+        position: new TMap.LatLng(p.location.lat, p.location.lng),
+        styleId: 'marker',
+        properties: { title: p.title }
+      })));
+    }
+  </script>
+</body>
+</html>
